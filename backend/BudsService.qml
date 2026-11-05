@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons
 import Quickshell.Hyprland
 
 // One engine-wide controller, including replacement bars whose scoped shell API
@@ -134,9 +135,12 @@ Item {
             worker.running = false;
         }
     }
+    // BlueZ signals (below) still refresh on (dis)connects; the periodic poll
+    // rests while every screen is dark (Compositor.displaysOn; a shell
+    // without it counts as always awake).
     Timer {
         interval: root.openPanels > 0 || !root.connected ? 15000 : 60000
-        running: root.users > 0
+        running: root.users > 0 && Compositor.displaysOn !== false
         repeat: true
         onTriggered: root.refresh()
     }
