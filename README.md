@@ -25,7 +25,7 @@ fixture screenshots or from the presence of a CLI option.
 
 - Omarchy 4's Quickshell plugin system (developed against **Omarchy 4.0.4**, Quickshell 0.3.1).
   Not a Waybar plugin for older Omarchy versions.
-- Python 3.10+, `bluetoothctl`, `busctl`, `dbus-monitor` (standard Omarchy packages).
+- Python 3.10+, `bluetoothctl`, `busctl` (standard Omarchy packages); `dbus-monitor` only for the BudsLink backend.
 - `pbpctrl` for direct Pixel Buds controls. Install separately:
 
 ```sh

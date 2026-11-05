@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Bluetooth
 import qs.Commons
 import Quickshell.Hyprland
 
@@ -146,10 +147,17 @@ Item {
     }
     Timer { id: actionClear; interval: 8000; onTriggered: root.actionText = "" }
     Timer { id: debounce; interval: 500; onTriggered: root.refresh() }
-    Process {
-        running: root.users > 0
-        command: ["dbus-monitor", "--system", "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties',path_namespace='/org/bluez'"]
-        stdout: SplitParser { onRead: data => { if (data.includes("Connected")) debounce.restart(); } }
+    // Connects and disconnects come from Quickshell's own BlueZ client. A
+    // dbus-monitor on org.bluez forwarded every RSSI update while any program
+    // kept a Bluetooth scan open: hundreds of lines a second into a parser
+    // that only wanted "Connected".
+    Instantiator {
+        active: root.users > 0
+        model: Bluetooth.devices
+        delegate: Connections {
+            target: modelData
+            function onConnectedChanged() { debounce.restart() }
+        }
     }
     Process {
         running: root.users > 0 && root.backend === "budslink"
