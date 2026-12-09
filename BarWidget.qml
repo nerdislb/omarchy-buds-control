@@ -27,10 +27,15 @@ Ui.Panel {
         const state = device ? device.state : {};
         const status = String(state["battery" + index + "Status"] || "not-reported");
         const level = Number(state["battery" + index + "Level"]);
-        return {label: label, level: level, status: status,
+        return {label: label, level: level, status: status, inCase: state["battery" + index + "InCase"],
             available: Number.isFinite(level) && level >= 0 && level <= 100 && status !== "not-reported" && status !== "disconnected"};
     }
     function batteryDetail(b) {
+        const charge = batteryStatus(b);
+        if (typeof b.inCase !== "boolean") return charge;
+        return (b.inCase ? "In case" : "Out of case") + "\n" + charge;
+    }
+    function batteryStatus(b) {
         if (!b.available) return "Not reported";
         if (b.status === "charging") return "Charging";
         if (b.status === "full") return "Full";
@@ -160,7 +165,7 @@ Ui.Panel {
                                     width: (parent.width - Style.space(20)) / 3
                                     spacing: Style.space(4)
                                     Accessible.role: Accessible.StaticText
-                                    Accessible.name: modelData.label + ": " + (modelData.available ? Math.round(modelData.level) + " percent, " + root.batteryDetail(modelData) : "Not reported")
+                                    Accessible.name: modelData.label + ": " + (modelData.available ? Math.round(modelData.level) + " percent, " : "") + root.batteryDetail(modelData)
                                     Text {
                                         width: parent.width
                                         text: batteryColumn.modelData.label

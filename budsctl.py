@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import signal
 import stat
@@ -183,7 +185,13 @@ def read_status() -> dict[str, Any]:
     pixel = connected_pixel_buds()
     installed = bool(shutil.which("pbpctrl"))
     if pixel and installed:
-        return read_pbp_status(*pixel)
+        result = read_pbp_status(*pixel)
+        if shutil.which("setpriv"):
+            # A distribution can backport commands without changing the version.
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                if re.search(r"^\s*watch-runtime(?:\s|$)", run_text(["pbpctrl", "show", "--help"], 5), re.MULTILINE):
+                    result["watchPath"] = result["devices"][0]["path"]
+        return result
     return {"ok": True, "available": installed, "backend": "pbpctrl" if installed else "",
             "version": "", "devices": [], "message":
             "Connect your Pixel Buds in Bluetooth, then refresh." if installed else
@@ -232,7 +240,7 @@ def set_mode(path: str, value: int) -> dict[str, Any]:
 
 
 @contextlib.contextmanager
-def device_lock():
+def device_lock(*, reader=False):
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
     if runtime.stat().st_uid != os.getuid():
         raise RuntimeError("The desktop runtime directory is not owned by this user.")
@@ -241,8 +249,67 @@ def device_lock():
         info = os.fstat(fd)
         if info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode):
             raise RuntimeError("Invalid headset control lock.")
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if reader or not yield_reader(runtime):
+                raise
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
+    finally:
+        os.close(fd)
+
+
+def yield_reader(runtime: Path) -> bool:
+    fifo = runtime / "omarchy-buds-control-watch.fifo"
+    try:
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENXIO):
+            return False
+        raise
+    try:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise RuntimeError("Invalid headset reader FIFO.")
+        with contextlib.suppress(BlockingIOError, BrokenPipeError):
+            os.write(fd, b"x")
+        return True
+    finally:
+        os.close(fd)
+
+
+def watch(path: str):
+    match = PIXEL_PATH.fullmatch(path)
+    if not match:
+        raise ValueError("Invalid Pixel Buds device path.")
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    if runtime.stat().st_uid != os.getuid():
+        raise RuntimeError("The desktop runtime directory is not owned by this user.")
+    fifo = runtime / "omarchy-buds-control-watch.fifo"
+    with contextlib.suppress(FileExistsError):
+        os.mkfifo(fifo, 0o600)
+    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise RuntimeError("Invalid headset reader FIFO.")
+        with device_lock(reader=True), selectors.DefaultSelector() as events:
+            device = connected_pixel_buds()
+            if not device or device[0] != match.group(1) or budslink_has_owner():
+                return
+            events.register(fd, selectors.EVENT_READ)
+            # Inherit stdout for JSON lines; close the radio even if the helper dies.
+            command = ["setpriv", "--pdeathsig", "TERM", "--", "pbpctrl", "-d", device[0], "show", "watch-runtime"]
+            with subprocess.Popen(command, stdin=subprocess.DEVNULL) as child:
+                try:
+                    pidfd = os.pidfd_open(child.pid)
+                    try:
+                        events.register(pidfd, selectors.EVENT_READ)
+                        events.select()
+                    finally:
+                        os.close(pidfd)
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
     finally:
         os.close(fd)
 
@@ -256,12 +323,16 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="Read connected headset status as JSON")
+    commands.add_parser("watch", help="Follow connected Pixel Buds runtime reports").add_argument("device")
     mode = commands.add_parser("mode", help="Change noise control and read it back")
     mode.add_argument("device", help="Device path returned by status")
     mode.add_argument("value", type=int, choices=range(1, 5))
     args = parser.parse_args(argv)
     signal.signal(signal.SIGTERM, interrupted)
     try:
+        if args.command == "watch":
+            watch(args.device)
+            return 0
         with device_lock():
             result = read_status() if args.command == "status" else set_mode(args.device, args.value)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))

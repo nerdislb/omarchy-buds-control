@@ -26,6 +26,13 @@ Item {
     property string operation: ""
     property var reply: null
     property bool inFlight: false
+    property string watchPath: ""
+    property double retryWatchAfter: 0
+    readonly property bool displaysOn: typeof Compositor === "undefined" || Compositor.displaysOn !== false
+    onDisplaysOnChanged: {
+        if (!displaysOn) stopWatch();
+        else if (users > 0) debounce.restart();
+    }
     readonly property bool busy: inFlight
     readonly property var device: devices.find(d => d.path === selectedPath) || devices[0] || null
     readonly property bool connected: device !== null
@@ -42,9 +49,9 @@ Item {
     function detach(view) {
         views = views.filter(v => v !== view);
         users = views.length;
-        if (users === 0) { refreshQueued = false; worker.running = false; inFlight = false; debounce.stop(); }
+        if (users === 0) { stopWatch(); refreshQueued = false; worker.running = false; inFlight = false; debounce.stop(); }
     }
-    function panelOpened() { openPanels++; refresh(); }
+    function panelOpened() { openPanels++; if (!watchPath) refresh(); }
     function panelClosed() { openPanels = Math.max(0, openPanels - 1); }
     function focusedView() {
         const name = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : "";
@@ -81,6 +88,7 @@ Item {
         }
     }
     function start(args, kind) {
+        stopWatch();
         inFlight = true;
         operation = kind;
         reply = null;
@@ -92,6 +100,51 @@ Item {
         if (inFlight) { refreshQueued = true; return; }
         refreshQueued = false;
         start(["status"], "status");
+    }
+    function stopWatch() {
+        watchPath = "";
+        firstReport.stop();
+        reader.running = false;
+    }
+    function startWatch(path) {
+        if (!displaysOn || users < 1 || refreshQueued || Date.now() < retryWatchAfter || device?.path !== path) return;
+        watchPath = path;
+        reader.command = ["python3", decodeURIComponent(helper), "watch", path];
+        reader.running = true;
+        firstReport.restart();
+    }
+    function runtimeReport(line) {
+        if (!watchPath || device?.path !== watchPath) return;
+        let frame;
+        try { frame = JSON.parse(line); } catch (e) { return; }
+        if (!frame || typeof frame !== "object") return;
+        const state = Object.assign({}, device.state);
+        const batteries = Array.isArray(frame.batteries) && frame.batteries.length === 3;
+        const placement = Array.isArray(frame.inCase) && frame.inCase.length === 2
+            && frame.inCase.every(value => typeof value === "boolean");
+        if (batteries) {
+            let levels = [];
+            for (let i = 0; i < 3; i++) {
+                const item = frame.batteries[i];
+                const known = Array.isArray(item) && Number.isInteger(item[0]) && item[0] >= 0 && item[0] <= 100
+                    && ["charging", "discharging", "unknown"].includes(item[1]);
+                const key = "battery" + (i + 1);
+                state[key + "Level"] = known ? item[0] : 0;
+                state[key + "Status"] = known ? item[1] : "not-reported";
+                if (known && i < 2) levels.push(item[0]);
+            }
+            state.computedBatteryLevel = levels.length ? Math.min(...levels) : null;
+        }
+        if (placement) {
+            state.battery1InCase = frame.inCase[0];
+            state.battery2InCase = frame.inCase[1];
+        }
+        const mode = ["", "off", "aware", "active", "adaptive"].indexOf(frame.anc);
+        if (mode > 0) state.toggle1State = mode;
+        if (!batteries && !placement && mode < 1) return;
+        devices = devices.map(d => d.path === watchPath ? Object.assign({}, d, {state: state}) : d);
+        if (batteries || placement) firstReport.stop();
+        if (placement && frame.inCase.every(value => value)) stopWatch();
     }
     function setMode(value) {
         if (inFlight || !controlsAvailable || !device.modes.some(m => Number(m.value) === Number(value)) || Number(value) === currentMode) return;
@@ -115,6 +168,7 @@ Item {
             version = String(result.version || "");
             message = String(result.message || "");
             errorText = ok ? "" : String(result.error || "Unable to read headset status.");
+            if (ok && backend === "pbpctrl" && result.watchPath) startWatch(result.watchPath);
         } else {
             actionFailed = !ok;
             actionText = ok ? (result.confirmed === true ? "Noise control confirmed." : "Request sent; waiting for the headset to report its mode.") : String(result.error || "The mode could not be changed.");
@@ -122,6 +176,30 @@ Item {
             refreshQueued = true;
         }
         if (refreshQueued && users > 0) Qt.callLater(refresh);
+    }
+    Process {
+        id: reader
+        stdout: SplitParser { onRead: line => root.runtimeReport(line) }
+        onExited: {
+            if (!root.watchPath) return;
+            root.stopWatch();
+            root.retryWatchAfter = Date.now() + 60000;
+        }
+    }
+    Timer {
+        id: firstReport
+        interval: 12000
+        onTriggered: {
+            root.stopWatch();
+            root.retryWatchAfter = Date.now() + 60000;
+        }
+    }
+    Process {
+        // Hand Maestro to BudsLink if it takes ownership during a quiet stream.
+        running: root.watchPath !== ""
+        command: ["dbus-monitor", "--session", "--profile",
+            "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='io.github.maniacx.BudsLink'"]
+        stdout: SplitParser { onRead: line => { if (line.includes("NameOwnerChanged")) debounce.restart(); } }
     }
     Process {
         id: worker
@@ -141,7 +219,7 @@ Item {
     // without it counts as always awake).
     Timer {
         interval: root.openPanels > 0 || !root.connected ? 15000 : 60000
-        running: root.users > 0 && Compositor.displaysOn !== false
+        running: root.users > 0 && root.displaysOn && !root.watchPath
         repeat: true
         onTriggered: root.refresh()
     }

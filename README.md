@@ -25,7 +25,7 @@ fixture screenshots or from the presence of a CLI option.
 
 - Omarchy 4's Quickshell plugin system (developed against **Omarchy 4.0.4**, Quickshell 0.3.1).
   Not a Waybar plugin for older Omarchy versions.
-- Python 3.10+, `bluetoothctl`, `busctl` (standard Omarchy packages); `dbus-monitor` only for the BudsLink backend.
+- Python 3.10+, `bluetoothctl`, `busctl` (standard Omarchy packages); `dbus-monitor` for BudsLink handoff and notifications.
 - `pbpctrl` for direct Pixel Buds controls. Install separately:
 
 ```sh
@@ -65,6 +65,12 @@ Move the icon using Omarchy's bar editor. Open it from a terminal with:
 omarchy-shell io.github.nerdislb.buds-control open
 omarchy-shell io.github.nerdislb.buds-control status
 ```
+
+### Live battery and placement
+
+When the installed `pbpctrl show --help` lists `watch-runtime`, one reader follows battery and placement updates for the connected earbuds. Opening the panel uses the latest reading. Each reported earbud position appears under its charge level. Both-docked reports release the reader, and the widget yields the control channel for foreground operations and BudsLink.
+
+The optional stream uses util-linux's `setpriv` on Linux. Older controller builds keep using the existing periodic reads. The proposed controller command is documented in [pbpctrl PR #25](https://github.com/qzed/pbpctrl/pull/25).
 
 ## Controls
 

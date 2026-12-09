@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 import "Plugin" as Plugin
 
 ShellRoot {
@@ -41,10 +42,10 @@ ShellRoot {
     }
     QtObject {
         id: fakeBar
-        property color foreground: Color.foreground
-        property color barForeground: Color.foreground
-        property color background: Color.background
-        property color urgent: Color.urgent
+        property color foreground: Commons.Color.foreground
+        property color barForeground: Commons.Color.foreground
+        property color background: Commons.Color.background
+        property color urgent: Commons.Color.urgent
         property string fontFamily: Style.font.family
         property int barSize: Style.bar.sizeHorizontal
         property bool vertical: false
@@ -76,8 +77,8 @@ ShellRoot {
             for (const item of widget.data)
                 if (item && item.cardOrigin !== undefined) harness.popup = item;
             if (Quickshell.env("BUDS_PREVIEW_COLORS")) {
-                Color.loadColors(Quickshell.env("BUDS_PREVIEW_COLORS"));
-                Color.shellValues = ({});
+                Commons.Color.loadColors(Quickshell.env("BUDS_PREVIEW_COLORS"));
+                Commons.Color.shellValues = ({});
             }
             widget.open();
         }
